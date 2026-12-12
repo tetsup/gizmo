@@ -61,9 +61,13 @@ package in `gizmo.yaml` and appends target-specific declarations:
    through the active Adapter Module instance.
 
 Only configured, non-generic package-level functions are generated as
-targets. Unconfigured functions remain ordinary functions and are not
-rewritten. A configured name that does not identify a package-level function,
-or identifies a generic function, is an error.
+targets. For local targets, direct identifier calls are rewritten. For imported
+dependency targets, only direct calls whose selector resolves to the configured
+package-level function are rewritten; the dependency source itself is not
+modified. Unconfigured functions and unrelated selectors remain ordinary
+calls. A configured name that does not identify a package-level function, or
+identifies a generic function, is an error when its package is relevant to the
+caller package.
 
 Each mock type is generated directly from its target function signature.
 Gizmo does not need a shared generic mock type, a registry of arity
@@ -90,9 +94,10 @@ go test
 go tool gizmo
   |-- render the Adapter Module base template (type + constructor)
   |-- load gizmo.yaml from the current working directory
-  |-- resolve configured package-level functions
-  |-- generate typed mock declarations for those functions
-  |-- rewrite only those functions' direct call sites
+  |-- resolve configured local functions
+  |-- type-check callers and resolve configured imported functions
+  |-- generate typed mock declarations and Original bindings
+  |-- rewrite only resolved direct call sites
   v
 ordinary Go build and type checking
   |
@@ -302,10 +307,11 @@ The first version does not define:
   explicitly listed in `gizmo.yaml` are eligible;
 - shared generic mock abstractions or a predefined argument/return-count
   limit;
-- advanced lexical name resolution for shadowed package-level function names;
+- advanced lexical name resolution for local bare-identifier target calls;
+  imported dependency calls are resolved through Go type information;
 - build-tag matrix handling and external test packages;
-- resolving configured functions from imported dependency packages (the
-  current generator resolves targets in the package being processed).
+- interception of calls made inside dependency implementations; only calls
+  rewritten at the processed caller-package boundary are intercepted.
 
 ## 10. Remaining design points
 

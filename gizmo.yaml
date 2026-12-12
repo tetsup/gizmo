@@ -5,3 +5,8 @@ targets:
       - sum
       - lookup
       - record
+  - package: github.com/tetsup/gizmo/internal/testdep
+    functions:
+      - Charge
+      - Issue
+      - Batch

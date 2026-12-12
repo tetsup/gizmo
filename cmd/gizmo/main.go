@@ -80,7 +80,7 @@ func run(arg string) error {
 		return err
 	}
 	defer os.RemoveAll(temp)
-	overlay, err := generatePackage(dir, pkg.GoFiles, temp, pkg.ImportPath, config.FunctionsFor(pkg.ImportPath))
+	overlay, err := generatePackageWithTargets(dir, pkg.GoFiles, temp, pkg.ImportPath, config.Targets)
 	if err != nil {
 		return err
 	}
