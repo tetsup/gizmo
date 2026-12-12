@@ -31,9 +31,13 @@ type parameter struct {
 	typ  string
 }
 
-func generatePackage(dir string, files []string, temp, importPath string) (map[string]string, error) {
+func generatePackage(dir string, files []string, temp, importPath string, targets []string) (map[string]string, error) {
 	fset := token.NewFileSet()
-	functions := make([]functionInfo, 0)
+	functions := make([]functionInfo, 0, len(targets))
+	targetSet := make(map[string]bool, len(targets))
+	for _, name := range targets {
+		targetSet[name] = true
+	}
 	parsed := make(map[string]*ast.File, len(files))
 	for _, name := range files {
 		path := filepath.Join(dir, name)
@@ -44,21 +48,32 @@ func generatePackage(dir string, files []string, temp, importPath string) (map[s
 		parsed[path] = file
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || !hasMockDirective(fn) {
+			if !ok || !targetSet[fn.Name.Name] {
 				continue
 			}
-			if fn.Recv != nil || fn.Name.Name == "init" {
-				return nil, fmt.Errorf("gizmo:mock is only valid on package-level functions: %s", fn.Name.Name)
+			if fn.Recv != nil {
+				continue
+			}
+			if fn.Name.Name == "init" {
+				return nil, fmt.Errorf("configured mock target cannot be init: %s", fn.Name.Name)
 			}
 			if fn.Type.TypeParams != nil && len(fn.Type.TypeParams.List) != 0 {
-				return nil, fmt.Errorf("gizmo:mock does not support generic function %s", fn.Name.Name)
+				return nil, fmt.Errorf("configured mock target is a generic function, which is not supported: %s", fn.Name.Name)
 			}
 			info, err := describeFunction(fset, fn)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", fn.Name.Name, err)
 			}
 			functions = append(functions, info)
+			delete(targetSet, fn.Name.Name)
 		}
+	}
+	if len(targetSet) != 0 {
+		missing := make([]string, 0, len(targetSet))
+		for name := range targetSet {
+			missing = append(missing, name)
+		}
+		return nil, fmt.Errorf("configured mock functions not found in package %s: %s", importPath, strings.Join(missing, ", "))
 	}
 
 	base, err := renderModuleBase(packageName(parsed), importPath)
@@ -117,18 +132,6 @@ func generatePackage(dir string, files []string, temp, importPath string) (map[s
 		overlay[path] = dst
 	}
 	return overlay, nil
-}
-
-func hasMockDirective(fn *ast.FuncDecl) bool {
-	if fn.Doc == nil {
-		return false
-	}
-	for _, comment := range fn.Doc.List {
-		if strings.TrimSpace(strings.TrimPrefix(comment.Text, "//")) == "gizmo:mock" {
-			return true
-		}
-	}
-	return false
 }
 
 func renderModuleBase(name, importPath string) (string, error) {

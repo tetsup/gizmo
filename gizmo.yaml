@@ -1,0 +1,7 @@
+targets:
+  - package: github.com/tetsup/gizmo/internal/demo
+    functions:
+      - multiply
+      - sum
+      - lookup
+      - record

@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/tetsup/gizmo"
 )
 
 type packageInfo struct {
@@ -30,6 +32,16 @@ func main() {
 }
 
 func run(arg string) error {
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	configPath := filepath.Join(workingDir, "gizmo.yaml")
+	config, err := gizmo.LoadConfig(configPath)
+	if err != nil {
+		return err
+	}
+
 	dir, err := filepath.Abs(arg)
 	if err != nil {
 		return err
@@ -68,7 +80,7 @@ func run(arg string) error {
 		return err
 	}
 	defer os.RemoveAll(temp)
-	overlay, err := generatePackage(dir, pkg.GoFiles, temp, pkg.ImportPath)
+	overlay, err := generatePackage(dir, pkg.GoFiles, temp, pkg.ImportPath, config.FunctionsFor(pkg.ImportPath))
 	if err != nil {
 		return err
 	}
