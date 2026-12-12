@@ -1,5 +1,6 @@
 // Package gizmo provides test-scoped function replacement for Go tests.
 //
-// Replace declarations are interpreted by the gizmo test runner, which
-// transforms source files through a Go build overlay before compilation.
+// The gizmo test runner generates package-specific typed adapters and
+// transforms direct production function calls through a test-owned adapter
+// module before ordinary Go compilation and test execution.
 package gizmo
