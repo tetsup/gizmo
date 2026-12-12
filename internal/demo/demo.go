@@ -4,10 +4,12 @@ func calculate(value int) int {
 	return multiply(value, 2)
 }
 
+//gizmo:mock
 func multiply(left, right int) int {
 	return left * right
 }
 
+//gizmo:mock
 func sum(values ...int) int {
 	total := 0
 	for _, value := range values {
@@ -16,6 +18,7 @@ func sum(values ...int) int {
 	return total
 }
 
+//gizmo:mock
 func lookup(value int) (int, bool) {
 	return value * 2, value >= 0
 }
@@ -30,6 +33,7 @@ func calculateLookup(value int) (int, bool) {
 
 var recordedValue int
 
+//gizmo:mock
 func record(value int) {
 	recordedValue = value
 }

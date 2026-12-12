@@ -35,16 +35,22 @@ prescribe the final implementation details of the transformation pipeline.
 The Adapter Module's common structure and behavior are ordinary Go code.
 They are not dynamically constructed at test runtime.
 
-The common definition includes:
-- module instance construction;
-- per-function Original and Current state;
-- Set and Reset operations; and
-- common routing/state-management behavior.
+The common definition is rendered from the Adapter Module base template and
+includes:
+- the package-specific module type and constructor;
+- the shared runtime-state instance;
+- activation and common routing/state-management behavior.
+
+Target-specific function entries are not guessed from every package-level
+function. They are appended to the base generated code only when the
+production function carries the `//gizmo:mock` directive.
 
 ### AM-002: Target-specific generated elements
 
-When go tool gizmo processes a test package, it generates package-specific
-adapter declarations from the package's eligible top-level functions:
+When go tool gizmo processes a test package, it first renders the Adapter
+Module base template, including the package-specific type and constructor. It
+then extracts package-level production functions explicitly marked with
+`//gizmo:mock` and appends target-specific declarations:
 
 1. a mock function type using the target's exact Original Function type,
    individual argument types, and return types;
@@ -53,8 +59,10 @@ adapter declarations from the package's eligible top-level functions:
 3. a typed call wrapper and transformed production call sites that route
    through the active Adapter Module instance.
 
-The initial implementation generates adapters for non-generic package-level
-functions. Methods and generic functions are not generated as targets.
+Only marked, non-generic package-level functions are generated as targets.
+Unmarked functions remain ordinary functions and are not rewritten. A marker
+on a method or generic function is an error rather than being silently
+ignored.
 
 Each mock type is generated directly from its target function signature.
 Gizmo does not need a shared generic mock type, a registry of arity
@@ -79,9 +87,10 @@ go test
   |
   v
 go tool gizmo
-  |-- analyze replacement declarations and target signatures
-  |-- generate target-specific typed mock types and adapters
-  |-- rewrite target call sites to use the adapter instance
+  |-- render the Adapter Module base template (type + constructor)
+  |-- extract functions marked with //gizmo:mock
+  |-- generate typed mock declarations for those functions
+  |-- rewrite only those functions' direct call sites
   v
 ordinary Go build and type checking
   |
@@ -93,9 +102,11 @@ ordinary Go test execution
 
 ### AM-004: Explicit creation
 
-A test explicitly creates a package-specific generated Adapter Module instance
-with `NewGizmoAdapterModule`. The generated wrapper contains an instance of
-the shared `gizmo.AdapterModule` state implementation.
+A test explicitly creates a package-specific Adapter Module instance with
+`NewGizmoAdapterModule`. That constructor is emitted by the base template and
+creates an instance of the shared `gizmo.AdapterModule` state implementation.
+Target-specific mock methods are appended only for functions marked with
+`//gizmo:mock` in production source.
 
 Gizmo does not use one shared replacement-state instance for all tests.
 
@@ -277,6 +288,8 @@ The first version does not define:
 - running multiple test functions concurrently in one package process;
 - method interception, function-value interception, and generic function
   targets;
+- automatic target discovery for unmarked functions; only explicit
+  `//gizmo:mock` declarations are eligible;
 - shared generic mock abstractions or a predefined argument/return-count
   limit;
 - advanced lexical name resolution for shadowed package-level function names;

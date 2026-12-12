@@ -11,15 +11,20 @@ production source files or using runtime monkey-patching.
 go tool gizmo ./internal/demo
 ```
 
-Gizmo analyzes the package's production Go files, generates a package-specific
-Adapter Module and typed mock adapters, and rewrites direct production call
-sites through a Go build overlay. It then runs `go vet` and each test function
-in a separate `go test` invocation using that overlay. Original source files
-are not modified.
+Gizmo starts from the Adapter Module base template, which supplies the
+package-specific module type and constructor. It then extracts only functions
+marked with `//gizmo:mock`, generates their typed mock adapters, and rewrites
+their direct production call sites through a Go build overlay. It runs
+`go vet` and each test function in a separate `go test` invocation using that
+overlay. Original source files are not modified.
 
 A test creates and activates its own generated module instance:
 
 ```go
+// In demo.go:
+//gizmo:mock
+func multiply(left, right int) int { return left * right }
+
 func TestCalculate(t *testing.T) {
     adapter := NewGizmoAdapterModule()
     adapter.SetMock_multiply(mockMultiply)
@@ -35,8 +40,9 @@ Calling the original function is optional and controlled by the mock.
 
 ## Initial implementation limits
 
-- Direct calls to package-level functions only; method calls and function values
-  are not intercepted.
+- Only package-level functions explicitly marked with `//gizmo:mock` are
+  generated as mock targets. Method calls and function values are not
+  intercepted.
 - Generic functions are not generated as mock targets.
 - Calls are rewritten in production Go files, not in test source files.
 - Same-package tests only; external `_test` packages are not scanned.

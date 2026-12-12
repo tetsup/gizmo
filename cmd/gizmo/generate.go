@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -10,7 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"text/template"
 )
+
+//go:embed templates/module.go.tmpl
+var moduleTemplate string
 
 type functionInfo struct {
 	name        string
@@ -39,11 +44,14 @@ func generatePackage(dir string, files []string, temp string) (map[string]string
 		parsed[path] = file
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || fn.Name.Name == "init" {
+			if !ok || !hasMockDirective(fn) {
 				continue
 			}
+			if fn.Recv != nil || fn.Name.Name == "init" {
+				return nil, fmt.Errorf("gizmo:mock is only valid on package-level functions: %s", fn.Name.Name)
+			}
 			if fn.Type.TypeParams != nil && len(fn.Type.TypeParams.List) != 0 {
-				continue
+				return nil, fmt.Errorf("gizmo:mock does not support generic function %s", fn.Name.Name)
 			}
 			info, err := describeFunction(fset, fn)
 			if err != nil {
@@ -53,13 +61,13 @@ func generatePackage(dir string, files []string, temp string) (map[string]string
 		}
 	}
 
+	base, err := renderModuleBase(packageName(parsed))
+	if err != nil {
+		return nil, err
+	}
 	var generated strings.Builder
-	generated.WriteString("package " + packageName(parsed) + "\n\n")
-	generated.WriteString("import (\n\t\"sync/atomic\"\n\t\"testing\"\n\t\"github.com/tetsup/gizmo\"\n)\n\n")
-	generated.WriteString("type GizmoAdapterModule struct { module *gizmo.AdapterModule }\n")
-	generated.WriteString("var gizmoActiveAdapter atomic.Pointer[gizmo.AdapterModule]\n")
-	generated.WriteString("func NewGizmoAdapterModule() *GizmoAdapterModule { return &GizmoAdapterModule{module: gizmo.NewAdapterModule()} }\n")
-	generated.WriteString("func (m *GizmoAdapterModule) Activate(t testing.TB) { previous := gizmoActiveAdapter.Swap(m.module); t.Cleanup(func() { gizmoActiveAdapter.Store(previous) }) }\n\n")
+	generated.WriteString(base)
+	generated.WriteString("\n")
 
 	for _, fn := range functions {
 		generated.WriteString("var gizmoOriginal_" + fn.name + " = " + fn.name + "\n")
@@ -111,6 +119,30 @@ func generatePackage(dir string, files []string, temp string) (map[string]string
 		overlay[path] = dst
 	}
 	return overlay, nil
+}
+
+func hasMockDirective(fn *ast.FuncDecl) bool {
+	if fn.Doc == nil {
+		return false
+	}
+	for _, comment := range fn.Doc.List {
+		if strings.TrimSpace(strings.TrimPrefix(comment.Text, "//")) == "gizmo:mock" {
+			return true
+		}
+	}
+	return false
+}
+
+func renderModuleBase(name string) (string, error) {
+	tmpl, err := template.New("adapter-module").Parse(moduleTemplate)
+	if err != nil {
+		return "", fmt.Errorf("parse adapter module template: %w", err)
+	}
+	var output bytes.Buffer
+	if err := tmpl.Execute(&output, struct{ Package string }{Package: name}); err != nil {
+		return "", fmt.Errorf("render adapter module template: %w", err)
+	}
+	return output.String(), nil
 }
 
 func packageName(files map[string]*ast.File) string {

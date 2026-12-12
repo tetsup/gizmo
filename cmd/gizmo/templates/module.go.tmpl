@@ -1,0 +1,23 @@
+package {{.Package}}
+
+import (
+	"sync/atomic"
+	"testing"
+
+	"github.com/tetsup/gizmo"
+)
+
+type GizmoAdapterModule struct {
+	module *gizmo.AdapterModule
+}
+
+var gizmoActiveAdapter atomic.Pointer[gizmo.AdapterModule]
+
+func NewGizmoAdapterModule() *GizmoAdapterModule {
+	return &GizmoAdapterModule{module: gizmo.NewAdapterModule()}
+}
+
+func (m *GizmoAdapterModule) Activate(t testing.TB) {
+	previous := gizmoActiveAdapter.Swap(m.module)
+	t.Cleanup(func() { gizmoActiveAdapter.Store(previous) })
+}
