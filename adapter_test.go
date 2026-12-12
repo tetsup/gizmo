@@ -2,6 +2,7 @@ package gizmo
 
 import (
 	"reflect"
+	"sync"
 	"testing"
 )
 
@@ -28,5 +29,40 @@ func TestAdapterModuleFunctionEntriesAreScopedByModuleAndFunction(t *testing.T) 
 	}
 	if got, ok := module.GetFunc("example.com/second", "Run"); !ok || reflect.ValueOf(got).Pointer() != reflect.ValueOf(second).Pointer() {
 		t.Fatalf("reset changed second module entry: (%x, %t)", reflect.ValueOf(got).Pointer(), ok)
+	}
+}
+
+func TestAdapterModuleCallHistoryIsConcurrentAndResettable(t *testing.T) {
+	module := NewAdapterModule()
+	const calls = 64
+	var workers sync.WaitGroup
+	workers.Add(calls)
+	for i := 0; i < calls; i++ {
+		go func(value int) {
+			defer workers.Done()
+			module.RecordCall("example.com/module", "Run", value)
+		}(i)
+	}
+	workers.Wait()
+
+	recorded := module.Calls("example.com/module", "Run")
+	if len(recorded) != calls {
+		t.Fatalf("recorded calls = %d, want %d", len(recorded), calls)
+	}
+	seen := make(map[int]bool, calls)
+	for _, call := range recorded {
+		if len(call.Args) != 1 {
+			t.Fatalf("recorded arguments = %#v, want one argument", call.Args)
+		}
+		value, ok := call.Args[0].(int)
+		if !ok || seen[value] {
+			t.Fatalf("recorded argument = %#v, want unique int", call.Args[0])
+		}
+		seen[value] = true
+	}
+
+	module.ResetCalls("example.com/module", "Run")
+	if got := len(module.Calls("example.com/module", "Run")); got != 0 {
+		t.Fatalf("calls after reset = %d, want 0", got)
 	}
 }

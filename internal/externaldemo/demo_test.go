@@ -78,3 +78,49 @@ func TestImportedVariadicFunctionMock(t *testing.T) {
 		t.Fatalf("BatchTotal(1, 2, 3) = %d, want 16", got)
 	}
 }
+
+func TestCallAssertionsRecordInterceptedCalls(t *testing.T) {
+	adapter := NewGizmoAdapterModule()
+	adapter.SetFunc("github.com/tetsup/gizmo/internal/testdep", "Charge", func(original func(int) int, amount int) int {
+		return amount + 1
+	})
+	adapter.Activate(t)
+
+	Checkout(10)
+	Checkout(20)
+
+	adapter.AssertCalledCount(t, "github.com/tetsup/gizmo/internal/testdep", "Charge", 2)
+	adapter.AssertCalledNth(t, "github.com/tetsup/gizmo/internal/testdep", "Charge", 2)
+	adapter.AssertCallArgs(t, "github.com/tetsup/gizmo/internal/testdep", "Charge", 1, 10)
+	adapter.AssertCallArgs(t, "github.com/tetsup/gizmo/internal/testdep", "Charge", 2, 20)
+}
+
+func TestCallAssertionsCountZeroAndIgnoreOtherFunctions(t *testing.T) {
+	adapter := NewGizmoAdapterModule()
+	adapter.Activate(t)
+
+	adapter.AssertCalledCount(t, "github.com/tetsup/gizmo/internal/testdep", "Charge", 0)
+	Refund(5)
+	adapter.AssertCalledCount(t, "github.com/tetsup/gizmo/internal/testdep", "Charge", 0)
+}
+
+func TestCallHistoryIncludesOriginalCallsAndIsInstanceScoped(t *testing.T) {
+	const modulePath = "github.com/tetsup/gizmo/internal/testdep"
+	first := NewGizmoAdapterModule()
+	first.Activate(t)
+	if got := Checkout(30); got != 130 {
+		t.Fatalf("Checkout(30) without mock = %d, want 130", got)
+	}
+	first.AssertCalledCount(t, modulePath, "Charge", 1)
+	first.AssertCallArgs(t, modulePath, "Charge", 1, 30)
+
+	second := NewGizmoAdapterModule()
+	second.Activate(t)
+	second.AssertCalledCount(t, modulePath, "Charge", 0)
+	Checkout(40)
+	second.AssertCalledCount(t, modulePath, "Charge", 1)
+	first.AssertCalledCount(t, modulePath, "Charge", 1)
+
+	second.ResetCalls(modulePath, "Charge")
+	second.AssertCalledCount(t, modulePath, "Charge", 0)
+}

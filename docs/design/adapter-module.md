@@ -188,22 +188,54 @@ instance. A test can set, reset, and set a mock again during the instance's
 lifetime.
 
 The initial scope does not require stacked mock composition, automatic
-restoration scopes, or replacement history.
+restoration scopes, or replacement history. Call history is maintained
+separately from replacement state and is not cleared by SetFunc or ResetFunc.
 
 ### AM-011: Instance-level concurrency
 
 Independent Adapter Module instances must be usable concurrently without
 replacement-state interference.
 
-The initial implementation synchronizes entry Set/Get/Reset operations.
-A routed call reads one current behavior under the instance read lock and
-invokes it after releasing the lock. Thus Set/Reset may run concurrently with
-calls; a call already holding a behavior continues with that behavior.
-Concurrent activation of different instances in one package process is not
-supported. The runner avoids this by isolating each test function in its own
-process.
+The implementation synchronizes entry Set/Get/Reset operations and call
+history recording/reading/reset. A routed call records its arguments on the
+active instance before selecting and invoking its current behavior. Recording
+is independent of whether a mock is installed, so calls routed to the Original
+Function are recorded too. Set/Reset may run concurrently with calls; a call
+already holding a behavior continues with that behavior. Concurrent activation
+of different instances in one package process is not supported. The runner
+avoids this by isolating each test function in its own process.
 
-## 7. Mock Function requirements
+## 7. Call history and assertions
+
+### CH-001: Per-instance call history
+
+Every generated wrapper records one call on the active Adapter Module instance
+before invoking either the installed mock or the Original Function. Calls made
+while no instance is active are not recorded. Each record identifies its
+configured module/function pair and preserves the wrapper's formal argument
+values in order. A variadic parameter is represented by its slice value.
+
+Call history is independent of mock replacement state. SetFunc and ResetFunc
+do not clear it. History is isolated between Adapter Module instances and
+recording is safe for concurrent calls within one instance.
+
+### CH-002: Explicit assertions
+
+The common instance API provides:
+- `AssertCalledCount(t, modulePath, function, count)`: exact total count; zero
+  means the function was not called;
+- `AssertCalledNth(t, modulePath, function, nth)`: verifies that the one-based
+  Nth call exists;
+- `AssertCallArgs(t, modulePath, function, nth, args...)`: compares the Nth
+  call's arguments with the supplied values using deep equality;
+- `Calls(modulePath, function)`: returns a snapshot of recorded calls; and
+- `ResetCalls(modulePath, function)`: clears history for that function.
+
+Assertions are ordinary test operations and may be performed immediately
+after any part of the test. No expectations need to be registered in advance,
+and no automatic assertion is performed by Activate or test cleanup.
+
+## 8. Mock Function requirements
 
 ### MK-001: Original Function and call arguments
 
@@ -272,12 +304,16 @@ signatures must fail the build.
 
 The mock determines how the Original Function is used. The Adapter Module
 only selects and routes to the installed behavior; it does not impose
-expectation, return-value, call-count, or fallback policies in this scope.
+expectation, return-value, or fallback policies. Call counts and arguments are
+observed separately through the explicit call-history API.
 
-## 8. Test usage model
+## 9. Test usage model
 
 A test explicitly creates and activates its package-specific generated
-Adapter Module instance. The Set/Reset methods are common instance methods:
+Adapter Module instance. Activation selects the instance used by generated
+wrappers; it does not register expectations or perform assertions at test
+cleanup. Tests perform call assertions at any point after exercising the
+subject. The Set/Reset and call-inspection methods are common instance methods:
 
 ```go
 func TestRestore(t *testing.T) {
@@ -286,7 +322,9 @@ func TestRestore(t *testing.T) {
     adapter.SetFunc("example.com/myapp/internal/storage", "restoreMirror", mockRestore)
     adapter.Activate(t)
     // Exercise production code whose transformed calls reach restoreMirror.
-    adapter.ResetFunc("example.com/myapp/internal/storage", "restoreMirror")
+    adapter.AssertCalledCount(t, "example.com/myapp/internal/storage", "restoreMirror", 1)
+    adapter.AssertCalledNth(t, "example.com/myapp/internal/storage", "restoreMirror", 1)
+    adapter.AssertCallArgs(t, "example.com/myapp/internal/storage", "restoreMirror", 1, objectID, true)
 }
 ```
 
@@ -294,12 +332,12 @@ Each test can create a distinct instance. The runner executes each test
 function in a separate process; goroutines started by one test share that
 test's active instance.
 
-## 9. Initial non-goals
+## 10. Initial non-goals
 
 The first version does not define:
 - automatic mock reset at test cleanup;
 - nested or stacked mock composition and restoration order;
-- mock expectations, call counts, or argument matchers;
+- predeclared mock expectations, automatic expectation verification, and argument matcher DSLs;
 - running multiple test functions concurrently in one package process;
 - method interception, function-value interception, and generic function
   targets;
@@ -313,7 +351,7 @@ The first version does not define:
 - interception of calls made inside dependency implementations; only calls
   rewritten at the processed caller-package boundary are intercepted.
 
-## 10. Remaining design points
+## 11. Remaining design points
 
 1. Decide whether identical target signatures should share generated mock
    declarations or retain one type per target.
