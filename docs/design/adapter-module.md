@@ -42,15 +42,16 @@ includes:
 - activation and common routing/state-management behavior.
 
 Target-specific function entries are not guessed from every package-level
-function. They are appended to the base generated code only when the
-production function carries the `//gizmo:mock` directive.
+function. They are appended to the base generated code only when the function
+is listed under its package import path in `gizmo.yaml` in the command's
+current working directory.
 
 ### AM-002: Target-specific generated elements
 
 When go tool gizmo processes a test package, it first renders the Adapter
 Module base template, including the package-specific type and constructor. It
-then extracts package-level production functions explicitly marked with
-`//gizmo:mock` and appends target-specific declarations:
+then resolves the package-level production functions listed for that
+package in `gizmo.yaml` and appends target-specific declarations:
 
 1. a mock function type using the target's exact Original Function type,
    individual argument types, and return types;
@@ -59,10 +60,14 @@ then extracts package-level production functions explicitly marked with
 3. a typed call wrapper and transformed production call sites that route
    through the active Adapter Module instance.
 
-Only marked, non-generic package-level functions are generated as targets.
-Unmarked functions remain ordinary functions and are not rewritten. A marker
-on a method or generic function is an error rather than being silently
-ignored.
+Only configured, non-generic package-level functions are generated as
+targets. For local targets, direct identifier calls are rewritten. For imported
+dependency targets, only direct calls whose selector resolves to the configured
+package-level function are rewritten; the dependency source itself is not
+modified. Unconfigured functions and unrelated selectors remain ordinary
+calls. A configured name that does not identify a package-level function, or
+identifies a generic function, is an error when its package is relevant to the
+caller package.
 
 Each mock type is generated directly from its target function signature.
 Gizmo does not need a shared generic mock type, a registry of arity
@@ -88,9 +93,11 @@ go test
   v
 go tool gizmo
   |-- render the Adapter Module base template (type + constructor)
-  |-- extract functions marked with //gizmo:mock
-  |-- generate typed mock declarations for those functions
-  |-- rewrite only those functions' direct call sites
+  |-- load gizmo.yaml from the current working directory
+  |-- resolve configured local functions
+  |-- type-check callers and resolve configured imported functions
+  |-- generate typed mock declarations and Original bindings
+  |-- rewrite only resolved direct call sites
   v
 ordinary Go build and type checking
   |
@@ -106,8 +113,8 @@ A test explicitly creates a package-specific Adapter Module instance with
 `NewGizmoAdapterModule`. That constructor is emitted by the base template and
 creates an instance of the shared `gizmo.AdapterModule` state implementation.
 The common SetFunc/ResetFunc methods are defined by the base template; target
-wrappers and their signature metadata are generated for functions marked with
-`//gizmo:mock` in production source.
+wrappers and their signature metadata are generated for functions listed in
+`gizmo.yaml`.
 
 Gizmo does not use one shared replacement-state instance for all tests.
 
@@ -296,12 +303,15 @@ The first version does not define:
 - running multiple test functions concurrently in one package process;
 - method interception, function-value interception, and generic function
   targets;
-- automatic target discovery for unmarked functions; only explicit
-  `//gizmo:mock` declarations are eligible;
+- automatic target discovery for unconfigured functions; only functions
+  explicitly listed in `gizmo.yaml` are eligible;
 - shared generic mock abstractions or a predefined argument/return-count
   limit;
-- advanced lexical name resolution for shadowed package-level function names;
-- build-tag matrix handling and external test packages.
+- advanced lexical name resolution for local bare-identifier target calls;
+  imported dependency calls are resolved through Go type information;
+- build-tag matrix handling and external test packages;
+- interception of calls made inside dependency implementations; only calls
+  rewritten at the processed caller-package boundary are intercepted.
 
 ## 10. Remaining design points
 
