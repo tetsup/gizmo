@@ -516,10 +516,15 @@ func callWrapperDeclaration(fn functionInfo) string {
 		mockParams = []string{fn.originalTy}
 	}
 	currentCall := "current.(func(" + strings.Join(mockParams, ", ") + ")" + resultSuffix(fn.results) + ")( " + fn.originalName + ", " + callArgs + ")"
-	if len(fn.results) == 0 {
-		return "func " + fn.wrapperName + "(" + params + ") { if adapter := gizmoActiveAdapter.Load(); adapter != nil { if current, ok := adapter.GetFunc(" + fmt.Sprintf("%q", fn.modulePath) + ", " + fmt.Sprintf("%q", fn.name) + "); ok { " + currentCall + "; return } }; " + call + " }\n"
+	record := "adapter.RecordCall(" + fmt.Sprintf("%q", fn.modulePath) + ", " + fmt.Sprintf("%q", fn.name)
+	if len(fn.params) > 0 {
+		record += ", " + strings.Join(parameterNames(fn.params), ", ")
 	}
-	return "func " + fn.wrapperName + "(" + params + ")" + resultSuffix(fn.results) + " { if adapter := gizmoActiveAdapter.Load(); adapter != nil { if current, ok := adapter.GetFunc(" + fmt.Sprintf("%q", fn.modulePath) + ", " + fmt.Sprintf("%q", fn.name) + "); ok { return " + currentCall + " } }; return " + call + " }\n"
+	record += ")"
+	if len(fn.results) == 0 {
+		return "func " + fn.wrapperName + "(" + params + ") { if adapter := gizmoActiveAdapter.Load(); adapter != nil { " + record + "; if current, ok := adapter.GetFunc(" + fmt.Sprintf("%q", fn.modulePath) + ", " + fmt.Sprintf("%q", fn.name) + "); ok { " + currentCall + "; return } }; " + call + " }\n"
+	}
+	return "func " + fn.wrapperName + "(" + params + ")" + resultSuffix(fn.results) + " { if adapter := gizmoActiveAdapter.Load(); adapter != nil { " + record + "; if current, ok := adapter.GetFunc(" + fmt.Sprintf("%q", fn.modulePath) + ", " + fmt.Sprintf("%q", fn.name) + "); ok { return " + currentCall + " } }; return " + call + " }\n"
 }
 
 func parameterDeclarations(params []parameter) string {
