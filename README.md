@@ -27,16 +27,19 @@ func multiply(left, right int) int { return left * right }
 
 func TestCalculate(t *testing.T) {
     adapter := NewGizmoAdapterModule()
-    adapter.SetMock_multiply(mockMultiply)
+    adapter.SetFunc("github.com/example/math", "multiply", mockMultiply)
+    adapter.ResetFunc("github.com/example/math", "multiply")
     adapter.Activate(t)
 
     // Calls to multiply from production code use this test's mock.
 }
 ```
 
-The generated mock type receives the original function as its first argument,
-followed by the original arguments, and returns the original result types.
-Calling the original function is optional and controlled by the mock.
+SetFunc is a common instance method available for every target; Gizmo no longer
+generates a separate SetMock_<function> method. The supplied mock receives the
+original function as its first argument, followed by the original arguments,
+and returns the original result types. Calling the original function is optional
+and controlled by the mock. ResetFunc restores the original behavior.
 
 ## Initial implementation limits
 

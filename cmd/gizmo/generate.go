@@ -31,7 +31,7 @@ type parameter struct {
 	typ  string
 }
 
-func generatePackage(dir string, files []string, temp string) (map[string]string, error) {
+func generatePackage(dir string, files []string, temp, importPath string) (map[string]string, error) {
 	fset := token.NewFileSet()
 	functions := make([]functionInfo, 0)
 	parsed := make(map[string]*ast.File, len(files))
@@ -61,7 +61,7 @@ func generatePackage(dir string, files []string, temp string) (map[string]string
 		}
 	}
 
-	base, err := renderModuleBase(packageName(parsed))
+	base, err := renderModuleBase(packageName(parsed), importPath)
 	if err != nil {
 		return nil, err
 	}
@@ -75,9 +75,7 @@ func generatePackage(dir string, files []string, temp string) (map[string]string
 	generated.WriteString("\n")
 	for _, fn := range functions {
 		generated.WriteString(mockTypeDeclaration(fn))
-		generated.WriteString(setMethodDeclaration(fn))
-		generated.WriteString(resetMethodDeclaration(fn))
-		generated.WriteString(callWrapperDeclaration(fn))
+		generated.WriteString(callWrapperDeclaration(fn, importPath))
 	}
 
 	generatedPath := filepath.Join(temp, "gizmo_adapter_generated.go")
@@ -133,13 +131,16 @@ func hasMockDirective(fn *ast.FuncDecl) bool {
 	return false
 }
 
-func renderModuleBase(name string) (string, error) {
+func renderModuleBase(name, importPath string) (string, error) {
 	tmpl, err := template.New("adapter-module").Parse(moduleTemplate)
 	if err != nil {
 		return "", fmt.Errorf("parse adapter module template: %w", err)
 	}
 	var output bytes.Buffer
-	if err := tmpl.Execute(&output, struct{ Package string }{Package: name}); err != nil {
+	if err := tmpl.Execute(&output, struct {
+		Package    string
+		ImportPath string
+	}{Package: name, ImportPath: importPath}); err != nil {
 		return "", fmt.Errorf("render adapter module template: %w", err)
 	}
 	return output.String(), nil
@@ -235,25 +236,7 @@ func mockTypeDeclaration(fn functionInfo) string {
 	return "type gizmoMock_" + fn.name + " func(" + strings.Join(params, ", ") + ")" + resultSuffix(fn.results) + "\n"
 }
 
-func setMethodDeclaration(fn functionInfo) string {
-	params := parameterDeclarations(fn.params)
-	args := parameterNames(fn.params)
-	if fn.variadic && len(args) > 0 {
-		args[len(args)-1] += "..."
-	}
-	mockArgs := append([]string{"gizmoOriginal_" + fn.name}, args...)
-	body := "return mock(" + strings.Join(mockArgs, ", ") + ")"
-	if len(fn.results) == 0 {
-		body = "mock(" + strings.Join(mockArgs, ", ") + ")"
-	}
-	return "func (m *GizmoAdapterModule) SetMock_" + fn.name + "(mock gizmoMock_" + fn.name + ") { m.module.Set(" + fmt.Sprintf("%q", fn.name) + ", func(" + params + ")" + resultSuffix(fn.results) + " { " + body + " }) }\n"
-}
-
-func resetMethodDeclaration(fn functionInfo) string {
-	return "func (m *GizmoAdapterModule) ResetMock_" + fn.name + "() { m.module.Reset(" + fmt.Sprintf("%q", fn.name) + ") }\n"
-}
-
-func callWrapperDeclaration(fn functionInfo) string {
+func callWrapperDeclaration(fn functionInfo, importPath string) string {
 	params := parameterDeclarations(fn.params)
 	args := parameterNames(fn.params)
 	callArgs := strings.Join(args, ", ")
@@ -262,11 +245,11 @@ func callWrapperDeclaration(fn functionInfo) string {
 		callArgs = strings.Join(args, ", ")
 	}
 	call := "gizmoOriginal_" + fn.name + "(" + callArgs + ")"
-	currentCall := "current.(func(" + parameterTypes(fn.params) + ")" + resultSuffix(fn.results) + ")(" + callArgs + ")"
+	currentCall := "current.(func(" + fn.originalTy + ", " + parameterTypes(fn.params) + ")" + resultSuffix(fn.results) + ")(gizmoOriginal_" + fn.name + ", " + callArgs + ")"
 	if len(fn.results) == 0 {
-		return "func gizmoCall_" + fn.name + "(" + params + ") { if adapter := gizmoActiveAdapter.Load(); adapter != nil { if current, ok := adapter.Get(" + fmt.Sprintf("%q", fn.name) + "); ok { " + currentCall + "; return } }; " + call + " }\n"
+		return "func gizmoCall_" + fn.name + "(" + params + ") { if adapter := gizmoActiveAdapter.Load(); adapter != nil { if current, ok := adapter.GetFunc(" + fmt.Sprintf("%q", importPath) + ", " + fmt.Sprintf("%q", fn.name) + "); ok { " + currentCall + "; return } }; " + call + " }\n"
 	}
-	return "func gizmoCall_" + fn.name + "(" + params + ")" + resultSuffix(fn.results) + " { if adapter := gizmoActiveAdapter.Load(); adapter != nil { if current, ok := adapter.Get(" + fmt.Sprintf("%q", fn.name) + "); ok { return " + currentCall + " } }; return " + call + " }\n"
+	return "func gizmoCall_" + fn.name + "(" + params + ")" + resultSuffix(fn.results) + " { if adapter := gizmoActiveAdapter.Load(); adapter != nil { if current, ok := adapter.GetFunc(" + fmt.Sprintf("%q", importPath) + ", " + fmt.Sprintf("%q", fn.name) + "); ok { return " + currentCall + " } }; return " + call + " }\n"
 }
 
 func parameterDeclarations(params []parameter) string {

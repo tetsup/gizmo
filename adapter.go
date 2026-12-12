@@ -13,24 +13,28 @@ func NewAdapterModule() *AdapterModule {
 	return &AdapterModule{entries: make(map[string]any)}
 }
 
-// Set installs a replacement behavior for a generated function entry.
-func (m *AdapterModule) Set(key string, behavior any) {
+// SetFunc installs a replacement function for one module/function pair.
+func (m *AdapterModule) SetFunc(modulePath, function string, fn any) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.entries[key] = behavior
+	m.entries[functionKey(modulePath, function)] = fn
 }
 
-// Get returns the replacement behavior installed for a generated function entry.
-func (m *AdapterModule) Get(key string) (any, bool) {
+// GetFunc returns the replacement function installed for one module/function pair.
+func (m *AdapterModule) GetFunc(modulePath, function string) (any, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	behavior, ok := m.entries[key]
+	behavior, ok := m.entries[functionKey(modulePath, function)]
 	return behavior, ok
 }
 
-// Reset removes the replacement behavior for a generated function entry.
-func (m *AdapterModule) Reset(key string) {
+// ResetFunc removes the replacement function for one module/function pair.
+func (m *AdapterModule) ResetFunc(modulePath, function string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.entries, key)
+	delete(m.entries, functionKey(modulePath, function))
+}
+
+func functionKey(modulePath, function string) string {
+	return modulePath + "\x00" + function
 }

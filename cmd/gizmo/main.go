@@ -13,6 +13,7 @@ import (
 )
 
 type packageInfo struct {
+	ImportPath  string
 	GoFiles     []string
 	TestGoFiles []string
 }
@@ -67,7 +68,7 @@ func run(arg string) error {
 		return err
 	}
 	defer os.RemoveAll(temp)
-	overlay, err := generatePackage(dir, pkg.GoFiles, temp)
+	overlay, err := generatePackage(dir, pkg.GoFiles, temp, pkg.ImportPath)
 	if err != nil {
 		return err
 	}

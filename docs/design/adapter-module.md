@@ -54,8 +54,8 @@ then extracts package-level production functions explicitly marked with
 
 1. a mock function type using the target's exact Original Function type,
    individual argument types, and return types;
-2. typed Set/Reset methods connecting the target's Original Function and Mock
-   Function to the common Adapter Module state; and
+2. a common instance-level `SetFunc`/`ResetFunc` API backed by the target's
+   generated signature and the common Adapter Module state; and
 3. a typed call wrapper and transformed production call sites that route
    through the active Adapter Module instance.
 
@@ -105,7 +105,8 @@ ordinary Go test execution
 A test explicitly creates a package-specific Adapter Module instance with
 `NewGizmoAdapterModule`. That constructor is emitted by the base template and
 creates an instance of the shared `gizmo.AdapterModule` state implementation.
-Target-specific mock methods are appended only for functions marked with
+The common SetFunc/ResetFunc methods are defined by the base template; target
+wrappers and their signature metadata are generated for functions marked with
 `//gizmo:mock` in production source.
 
 Gizmo does not use one shared replacement-state instance for all tests.
@@ -150,8 +151,14 @@ not compete for that binding. Goroutines within one test share its instance.
 
 ### AM-008: Set mock
 
-The module must provide an operation to set a Mock Function for a specific
-Original Function. Setting a mock must:
+The module exposes one ordinary, predeclared `SetFunc(modulePath, function, fn)`
+method for all targets. Gizmo must not generate a separate public setter for
+each function. The method is available through the generated module instance
+and accepts the mock as `any`, so editor tooling can resolve the API without
+knowing generated target-specific method names. Gizmo is responsible for
+validating the supplied mock signature during generation.
+
+Setting a mock for a specific Original Function must:
 
 1. identify the target Function Entry;
 2. bind/supply that entry's Original Function to the typed mock adapter;
@@ -163,6 +170,7 @@ are not retroactively changed.
 
 ### AM-009: Reset mock
 
+The common `ResetFunc(modulePath, function)` method resets one target.
 Resetting a Function Entry restores Current to Original and clears its
 replacement state. It does not change other entries.
 
@@ -262,16 +270,16 @@ expectation, return-value, call-count, or fallback policies in this scope.
 ## 8. Test usage model
 
 A test explicitly creates and activates its package-specific generated
-Adapter Module instance. The generated Set/Reset methods are target-specific:
+Adapter Module instance. The Set/Reset methods are common instance methods:
 
 ```go
 func TestRestore(t *testing.T) {
     adapter := NewGizmoAdapterModule()
 
-    adapter.SetMock_restoreMirror(mockRestore)
+    adapter.SetFunc("example.com/myapp/internal/storage", "restoreMirror", mockRestore)
     adapter.Activate(t)
     // Exercise production code whose transformed calls reach restoreMirror.
-    adapter.ResetMock_restoreMirror()
+    adapter.ResetFunc("example.com/myapp/internal/storage", "restoreMirror")
 }
 ```
 
