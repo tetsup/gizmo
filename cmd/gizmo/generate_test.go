@@ -1,6 +1,9 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,5 +48,45 @@ func TestGeneratePackageRejectsUnknownConfiguredFunction(t *testing.T) {
 	_, err := generatePackage(dir, []string{"demo.go"}, t.TempDir(), "example.com/demo", []string{"missing"})
 	if err == nil || !strings.Contains(err.Error(), "configured mock functions not found") {
 		t.Fatalf("generatePackage error = %v, want unknown configured function error", err)
+	}
+}
+
+func TestImportedCallSitesMatchImportPathAliasAndFunction(t *testing.T) {
+	source := `package app
+import (
+ payment "example.com/payment/client"
+ "example.com/other"
+)
+func run() {
+ payment.Charge(10)
+ other.Charge(20)
+ payment.Refund(10)
+}
+`
+	file, err := parser.ParseFile(token.NewFileSet(), "app.go", source, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := importedCallSites(file, "example.com/payment/client", "Charge")
+	if len(calls) != 1 {
+		t.Fatalf("found %d calls, want 1", len(calls))
+	}
+	selector, ok := calls[0].Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Charge" {
+		t.Fatalf("matched call = %#v, want payment.Charge", calls[0].Fun)
+	}
+}
+
+func TestImportedCallSitesSupportDefaultImportName(t *testing.T) {
+	source := `package app
+import "example.com/payment"
+func run() { payment.Charge(10) }
+`
+	file, err := parser.ParseFile(token.NewFileSet(), "app.go", source, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(importedCallSites(file, "example.com/payment", "Charge")); got != 1 {
+		t.Fatalf("found %d calls, want 1", got)
 	}
 }

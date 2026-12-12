@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/template"
 )
@@ -132,6 +133,43 @@ func generatePackage(dir string, files []string, temp, importPath string, target
 		overlay[path] = dst
 	}
 	return overlay, nil
+}
+
+// importedCallSites finds calls whose selector resolves syntactically to an
+// imported package name. The import path, rather than the local alias, is the
+// stable identity used to match gizmo.yaml targets.
+func importedCallSites(file *ast.File, importPath, function string) []*ast.CallExpr {
+	aliases := make(map[string]bool)
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || path != importPath {
+			continue
+		}
+		alias := filepath.Base(path)
+		if spec.Name != nil {
+			alias = spec.Name.Name
+		}
+		if alias != "_" && alias != "." {
+			aliases[alias] = true
+		}
+	}
+	var calls []*ast.CallExpr
+	ast.Inspect(file, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || selector.Sel.Name != function {
+			return true
+		}
+		qualifier, ok := selector.X.(*ast.Ident)
+		if ok && aliases[qualifier.Name] {
+			calls = append(calls, call)
+		}
+		return true
+	})
+	return calls
 }
 
 func renderModuleBase(name, importPath string) (string, error) {
