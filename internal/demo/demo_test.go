@@ -16,7 +16,7 @@ func mockMultiplyOriginalPlusOne(original func(int, int) int, left, right int) i
 
 func TestCalculateUsesMock42(t *testing.T) {
 	adapter := NewGizmoAdapterModule()
-	adapter.SetMock_multiply(mockMultiply42)
+	adapter.SetFunc("github.com/tetsup/gizmo/internal/demo", "multiply", mockMultiply42)
 	adapter.Activate(t)
 
 	if got := calculate(10); got != 42 {
@@ -26,7 +26,7 @@ func TestCalculateUsesMock42(t *testing.T) {
 
 func TestCalculateUsesMockNegative(t *testing.T) {
 	adapter := NewGizmoAdapterModule()
-	adapter.SetMock_multiply(mockMultiplyNegative)
+	adapter.SetFunc("github.com/tetsup/gizmo/internal/demo", "multiply", mockMultiplyNegative)
 	adapter.Activate(t)
 
 	if got := calculate(10); got != -1 {
@@ -36,7 +36,7 @@ func TestCalculateUsesMockNegative(t *testing.T) {
 
 func TestMockCanCallOriginal(t *testing.T) {
 	adapter := NewGizmoAdapterModule()
-	adapter.SetMock_multiply(mockMultiplyOriginalPlusOne)
+	adapter.SetFunc("github.com/tetsup/gizmo/internal/demo", "multiply", mockMultiplyOriginalPlusOne)
 	adapter.Activate(t)
 
 	if got := calculate(10); got != 21 {
@@ -46,9 +46,9 @@ func TestMockCanCallOriginal(t *testing.T) {
 
 func TestAdapterInstancesAreIsolated(t *testing.T) {
 	first := NewGizmoAdapterModule()
-	first.SetMock_multiply(mockMultiply42)
+	first.SetFunc("github.com/tetsup/gizmo/internal/demo", "multiply", mockMultiply42)
 	second := NewGizmoAdapterModule()
-	second.SetMock_multiply(mockMultiplyNegative)
+	second.SetFunc("github.com/tetsup/gizmo/internal/demo", "multiply", mockMultiplyNegative)
 
 	first.Activate(t)
 	if got := calculate(10); got != 42 {
@@ -76,7 +76,7 @@ func mockLookup(original func(int) (int, bool), value int) (int, bool) {
 
 func TestVariadicFunctionMock(t *testing.T) {
 	adapter := NewGizmoAdapterModule()
-	adapter.SetMock_sum(mockSum)
+	adapter.SetFunc("github.com/tetsup/gizmo/internal/demo", "sum", mockSum)
 	adapter.Activate(t)
 
 	if got := calculateSum(1, 2, 3); got != 16 {
@@ -86,7 +86,7 @@ func TestVariadicFunctionMock(t *testing.T) {
 
 func TestMultipleReturnValuesMock(t *testing.T) {
 	adapter := NewGizmoAdapterModule()
-	adapter.SetMock_lookup(mockLookup)
+	adapter.SetFunc("github.com/tetsup/gizmo/internal/demo", "lookup", mockLookup)
 	adapter.Activate(t)
 
 	got, ok := calculateLookup(10)
@@ -97,13 +97,13 @@ func TestMultipleReturnValuesMock(t *testing.T) {
 
 func TestResetMockRestoresOriginal(t *testing.T) {
 	adapter := NewGizmoAdapterModule()
-	adapter.SetMock_multiply(mockMultiply42)
+	adapter.SetFunc("github.com/tetsup/gizmo/internal/demo", "multiply", mockMultiply42)
 	adapter.Activate(t)
 	if got := calculate(10); got != 42 {
 		t.Fatalf("before reset: calculate(10) = %d, want 42", got)
 	}
 
-	adapter.ResetMock_multiply()
+	adapter.ResetFunc("github.com/tetsup/gizmo/internal/demo", "multiply")
 	if got := calculate(10); got != 20 {
 		t.Fatalf("after reset: calculate(10) = %d, want 20", got)
 	}
@@ -121,7 +121,7 @@ func mockRecord(original func(int), value int) {
 
 func TestNoReturnFunctionMock(t *testing.T) {
 	adapter := NewGizmoAdapterModule()
-	adapter.SetMock_record(mockRecord)
+	adapter.SetFunc("github.com/tetsup/gizmo/internal/demo", "record", mockRecord)
 	adapter.Activate(t)
 
 	calculateRecord(10)

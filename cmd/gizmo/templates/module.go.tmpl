@@ -8,16 +8,16 @@ import (
 )
 
 type GizmoAdapterModule struct {
-	module *gizmo.AdapterModule
+	*gizmo.AdapterModule
 }
 
 var gizmoActiveAdapter atomic.Pointer[gizmo.AdapterModule]
 
 func NewGizmoAdapterModule() *GizmoAdapterModule {
-	return &GizmoAdapterModule{module: gizmo.NewAdapterModule()}
+	return &GizmoAdapterModule{AdapterModule: gizmo.NewAdapterModule()}
 }
 
 func (m *GizmoAdapterModule) Activate(t testing.TB) {
-	previous := gizmoActiveAdapter.Swap(m.module)
+	previous := gizmoActiveAdapter.Swap(m.AdapterModule)
 	t.Cleanup(func() { gizmoActiveAdapter.Store(previous) })
 }
