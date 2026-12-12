@@ -6,8 +6,8 @@ The Adapter Module provides instance-scoped function replacement for tests.
 
 It routes calls to package-level production functions through a test-owned
 adapter instance. A test can select a mock for a function and later reset it,
-without changing production source code or using process-global replacement
-state.
+without changing production source code or sharing replacement state between
+test-owned instances.
 
 Gizmo performs the required source transformation and code generation before
 the ordinary Go build. The resulting program is compiled and tested by the
@@ -43,15 +43,18 @@ The common definition includes:
 
 ### AM-002: Target-specific generated elements
 
-When go tool gizmo processes a test package, it generates the
-signature-specific and source-specific elements required by that package:
+When go tool gizmo processes a test package, it generates package-specific
+adapter declarations from the package's eligible top-level functions:
 
-1. a mock function type for each target function, using that target's exact
-   Original Function type, individual argument types, and return types;
-2. a typed adapter connecting each target's Original Function and Mock
-   Function to the common Adapter Module mechanism; and
-3. transformed production call sites that route through the appropriate
-   Adapter Module instance.
+1. a mock function type using the target's exact Original Function type,
+   individual argument types, and return types;
+2. typed Set/Reset methods connecting the target's Original Function and Mock
+   Function to the common Adapter Module state; and
+3. a typed call wrapper and transformed production call sites that route
+   through the active Adapter Module instance.
+
+The initial implementation generates adapters for non-generic package-level
+functions. Methods and generic functions are not generated as targets.
 
 Each mock type is generated directly from its target function signature.
 Gizmo does not need a shared generic mock type, a registry of arity
@@ -90,12 +93,11 @@ ordinary Go test execution
 
 ### AM-004: Explicit creation
 
-A test must be able to explicitly create an Adapter Module instance.
-The instance is created at runtime by test code using the static module
-definition.
+A test explicitly creates a package-specific generated Adapter Module instance
+with `NewGizmoAdapterModule`. The generated wrapper contains an instance of
+the shared `gizmo.AdapterModule` state implementation.
 
-Gizmo must not require one process-global Adapter Module instance shared by
-all tests.
+Gizmo does not use one shared replacement-state instance for all tests.
 
 ### AM-005: Instance isolation
 
@@ -126,10 +128,14 @@ implicitly alter another entry.
 
 ### AM-007: Function call mediation
 
-A transformed call site must route the call through the Adapter Module
-instance associated with that test execution. The entry's Current behavior
-receives the call. The target's declared argument and return types and normal
-Go call semantics are preserved.
+A test activates its instance with `adapter.Activate(t)`. Transformed
+production call sites route through the active instance's Function Entry.
+The entry's Current behavior receives the call. The target's declared
+argument and return types and normal Go call semantics are preserved.
+
+The initial implementation uses a package-level atomic active-instance
+binding. Gizmo runs each test function in a separate test process, so tests do
+not compete for that binding. Goroutines within one test share its instance.
 
 ### AM-008: Set mock
 
@@ -163,9 +169,13 @@ restoration scopes, or replacement history.
 Independent Adapter Module instances must be usable concurrently without
 replacement-state interference.
 
-Concurrent access to the same instance is a separate synchronization
-concern. Safe behavior must be defined before concurrent Set, Reset, and
-function calls on one instance are claimed to be supported.
+The initial implementation synchronizes entry Set/Get/Reset operations.
+A routed call reads one current behavior under the instance read lock and
+invokes it after releasing the lock. Thus Set/Reset may run concurrently with
+calls; a call already holding a behavior continues with that behavior.
+Concurrent activation of different instances in one package process is not
+supported. The runner avoids this by isolating each test function in its own
+process.
 
 ## 7. Mock Function requirements
 
@@ -196,8 +206,8 @@ func restoreMirror(id ObjectID, force bool) (int, error)
 Gizmo may generate:
 
 ```go
-type MockRestoreMirror func(
-    original func(ObjectID, bool) (int, error),
+type gizmoMock_restoreMirror func(
+    gizmoOriginalFn func(ObjectID, bool) (int, error),
     id ObjectID,
     force bool,
 ) (int, error)
@@ -240,22 +250,23 @@ expectation, return-value, call-count, or fallback policies in this scope.
 
 ## 8. Test usage model
 
-A test explicitly creates an Adapter Module instance and configures the
-function entries it needs. The following is conceptual; exact API names and
-generated type names are not finalized:
+A test explicitly creates and activates its package-specific generated
+Adapter Module instance. The generated Set/Reset methods are target-specific:
 
 ```go
 func TestRestore(t *testing.T) {
-    adapter := gizmo.NewAdapterModule()
+    adapter := NewGizmoAdapterModule()
 
-    adapter.SetMock(restoreMirror, mockRestore)
-    // Exercise code whose transformed calls are bound to this instance.
-    adapter.ResetMock(restoreMirror)
+    adapter.SetMock_restoreMirror(mockRestore)
+    adapter.Activate(t)
+    // Exercise production code whose transformed calls reach restoreMirror.
+    adapter.ResetMock_restoreMirror()
 }
 ```
 
-Each test can create a distinct instance. Tests that run in parallel therefore
-do not share replacement state, provided each uses its own instance.
+Each test can create a distinct instance. The runner executes each test
+function in a separate process; goroutines started by one test share that
+test's active instance.
 
 ## 9. Initial non-goals
 
@@ -263,20 +274,20 @@ The first version does not define:
 - automatic mock reset at test cleanup;
 - nested or stacked mock composition and restoration order;
 - mock expectations, call counts, or argument matchers;
-- synchronization guarantees for concurrent mutation of one instance;
-- how an instance is made available to transformed call paths;
+- running multiple test functions concurrently in one package process;
+- method interception, function-value interception, and generic function
+  targets;
 - shared generic mock abstractions or a predefined argument/return-count
   limit;
-- exact public API names or generated identifier conventions;
-- the concrete AST transformation and build orchestration details.
+- advanced lexical name resolution for shadowed package-level function names;
+- build-tag matrix handling and external test packages.
 
 ## 10. Remaining design points
 
-1. Define generated type naming and whether identical target signatures
-   share a generated mock type.
+1. Decide whether identical target signatures should share generated mock
+   declarations or retain one type per target.
 2. Decide whether setting a mock always wraps Original, or whether deliberate
    composition with Current is also supported.
-3. Define behavior when a mock is set repeatedly without an intervening reset.
-4. Define same-instance synchronization semantics.
-5. Define how a test-created Adapter Module instance is bound to transformed
-   call paths, including parallel tests and calls across goroutines.
+3. Define any additional lifecycle behavior beyond Set overwrite and Reset.
+4. Extend instance activation beyond the current per-test process binding if
+   concurrent test functions in one process become a requirement.
