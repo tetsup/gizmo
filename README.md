@@ -2,67 +2,178 @@
 
 Gizmo is a Go test runner that generates typed adapters and routes direct
 package-level function calls through a test-owned Adapter Module instance.
-It supports replacing unexported package-level functions without editing
-production source files or using runtime monkey-patching.
+It lets tests replace package-level functions, including unexported functions,
+without editing production source files or using runtime monkey-patching.
 
-## Run tests
+Gizmo generates the adapter and rewrites call sites before invoking the normal
+Go toolchain. The generated source is supplied through a Go build overlay; the
+original source files are left unchanged.
+
+## Requirements
+
+- Go 1.25.14 or later.
+- A Go module containing the package under test.
+- Same-package Go test files (`package yourpackage`, not `package yourpackage_test`).
+
+## Install Gizmo in your project
+
+From the root of the Go module that will use Gizmo, add it as a Go tool:
 
 ```sh
-go tool gizmo ./internal/demo
+go get -tool github.com/tetsup/gizmo/cmd/gizmo@latest
 ```
 
-Gizmo reads `gizmo.yaml` from the current working directory by default. The
-configuration lists package paths and the package-level functions to make
-mockable. Gizmo starts from the Adapter Module base template, generates typed
-mock adapters for those configured functions, and rewrites their direct
-production call sites through a Go build overlay. It runs
-`go vet` and each test function in a separate `go test` invocation using that
-overlay. Original source files are not modified.
+This records the tool in your `go.mod`. The generated adapter also imports the
+Gizmo runtime package, which is added as a module dependency by this command.
 
-For example, the project-root `gizmo.yaml` can contain:
+## Configure mock targets
+
+Create `gizmo.yaml` in the module root (the directory from which you will run
+`go tool gizmo`). List each package-level function that tests may replace:
 
 ```yaml
 targets:
-  - package: github.com/tetsup/gizmo/internal/demo
-    functions: [multiply]
+  # Functions in the package being tested, including unexported functions.
+  - package: example.com/myapp/internal/service
+    functions:
+      - loadRecord
+      - saveRecord
+
+  # Functions from an imported dependency called directly by the package
+  # being tested.
+  - package: example.com/myapp/internal/storage
+    functions:
+      - Read
 ```
 
-A test creates and activates its own generated module instance:
+Each `package` value is the Go import path, not a filesystem path. Function
+names are case-sensitive. Only listed package-level functions are generated
+as targets. The configuration is read from `gizmo.yaml` in the current working
+directory, so run Gizmo from the module root or another directory containing
+the intended configuration.
+
+## Write a test with a mock
+
+For each test, create an adapter, optionally install replacements, and activate
+that adapter before exercising the code under test:
 
 ```go
-func TestCalculate(t *testing.T) {
-    adapter := NewGizmoAdapterModule()
-    adapter.SetFunc("github.com/tetsup/gizmo/internal/demo", "multiply", mockMultiply)
-    adapter.Activate(t)
-    // adapter.ResetFunc("github.com/tetsup/gizmo/internal/demo", "multiply") restores Original.
+package service
 
-    // Calls to multiply from production code use this test's mock.
+import "testing"
+
+func TestProcessUsesMockedStorage(t *testing.T) {
+    adapter := NewGizmoAdapterModule()
+    adapter.SetFunc("example.com/myapp/internal/storage", "Read",
+        func(original func(string) ([]byte, error), key string) ([]byte, error) {
+            return []byte("test data"), nil
+        },
+    )
+    adapter.Activate(t)
+
+    got, err := Process("item-1")
+    if err != nil {
+        t.Fatal(err)
+    }
+    if string(got) != "test data" {
+        t.Fatalf("Process() = %q, want %q", got, "test data")
+    }
 }
 ```
 
-SetFunc is a common instance method available for every target; Gizmo no longer
-generates a separate SetMock_<function> method. The supplied mock receives the
-original function as its first argument, followed by the original arguments,
-and returns the original result types. Calling the original function is optional
-and controlled by the mock. ResetFunc restores the original behavior.
+`NewGizmoAdapterModule` is generated for the package being processed. The
+common `SetFunc(modulePath, function, fn)` method accepts the package import
+path, function name, and replacement function. `Activate(t)` selects that
+instance for transformed calls and restores the previously active instance
+through `t.Cleanup`.
 
-## Initial implementation limits
+The replacement function receives the original function as its first
+argument, followed by the original arguments, and must return the same result
+types. `SetFunc` accepts `any`, so Go does not check the replacement signature
+at the call to `SetFunc`. The generated wrapper invokes the replacement through
+the exact target function type; a mismatched signature panics when that mock is
+invoked. Keep the mock signature identical to the target. The replacement may
+call the original function, call it conditionally or more than once, or return
+its own result without calling it.
 
-- Only package-level functions explicitly listed in `gizmo.yaml` are
-  generated as mock targets. Method calls and function values are not
+For example, a stateful closure can return a different result on each call:
+
+```go
+results := [][]byte{[]byte("first"), []byte("second"), []byte("third")}
+next := 0
+adapter.SetFunc("example.com/myapp/internal/storage", "Read",
+    func(original func(string) ([]byte, error), key string) ([]byte, error) {
+        result := results[next]
+        next++
+        return result, nil
+    },
+)
+```
+
+The closure owns its state. If the mock can be called concurrently, protect
+that state with a mutex or another suitable synchronization mechanism.
+
+## Reset mocks and inspect calls
+
+`ResetFunc` restores the original implementation for one target. Call history
+is independent of mock registration: calls are recorded whether the mock or
+the original function runs, and setting or resetting a mock does not clear the
+history.
+
+```go
+const storagePath = "example.com/myapp/internal/storage"
+
+adapter.AssertCalledCount(t, storagePath, "Read", 2)
+adapter.AssertCalledNth(t, storagePath, "Read", 2) // N is one-based.
+adapter.AssertCallArgs(t, storagePath, "Read", 1, "item-1")
+
+calls := adapter.Calls(storagePath, "Read")
+_ = calls // Each record contains the call arguments in Args []any.
+
+adapter.ResetCalls(storagePath, "Read")
+adapter.ResetFunc(storagePath, "Read")
+```
+
+The assertion methods report failures through `testing.TB`. `AssertCalledCount`
+accepts zero to assert that a function was not called. `AssertCallArgs` compares
+arguments using `reflect.DeepEqual`; variadic arguments are recorded as the
+variadic slice. Call recording is safe for concurrent calls within one adapter
+instance.
+
+## Run the tests
+
+From the module root, pass one package directory to Gizmo:
+
+```sh
+go tool gizmo ./internal/service
+```
+
+Gizmo reads `gizmo.yaml` from the current working directory, generates the
+adapter and transformed source in a temporary build overlay, runs `go vet` on
+the generated package, and then runs each `Test...` function in a separate
+`go test` invocation. A non-zero exit status indicates a generation, vet, or
+test failure. Run Gizmo once for each package directory that needs processing;
+`./...` is not supported as a package pattern.
+
+## Current scope and limitations
+
+- Only explicitly configured, non-generic package-level functions are
+  supported. Methods, function values, and generic functions are not
   intercepted.
-- Generic functions are not generated as mock targets.
-- Calls are rewritten in production Go files, not in test source files.
-- Same-package tests only; external `_test` packages are not scanned.
-- One package directory per invocation. Configured functions must currently
-  belong to that package; cross-package dependency targets are not yet resolved.
-- Every test function is run separately, so each test process has one active
-  package adapter binding. Parallel goroutines within a test share its active
-  adapter instance.
-- Same-instance replacement state is synchronized; independent instances do
-  not share replacement entries.
-- The generated adapter currently uses a package-level active-instance binding.
-  Running multiple tests concurrently in one process is not supported; use
-  `go tool gizmo` to obtain per-test process isolation.
+- Calls are rewritten in production Go files of the package being processed,
+  not in test source files. Local direct calls and direct imported-package
+  function calls are supported; imported targets are resolved through Go type
+  information.
+- For an imported dependency target, only direct calls from the processed
+  package are intercepted. Calls made inside the dependency's own
+  implementation are not rewritten.
+- The package under test must use same-package tests. External `_test` packages
+  are not scanned.
+- One package directory is processed per invocation. Run the command
+  separately for each package that needs Gizmo transformation.
+- Each test function runs in its own process. Goroutines within one test share
+  its active adapter instance, but running multiple tests concurrently in one
+  process is not supported by the current package-level active-instance
+  binding.
 - Build-tag matrix handling and advanced lexical name resolution are not yet
   implemented.
