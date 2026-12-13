@@ -66,3 +66,37 @@ func TestAdapterModuleCallHistoryIsConcurrentAndResettable(t *testing.T) {
 		t.Fatalf("calls after reset = %d, want 0", got)
 	}
 }
+
+func TestAdapterModuleMethodCallHistoryIsReceiverScopedAndConcurrent(t *testing.T) {
+	module := NewAdapterModule()
+	first := &struct{ Name string }{Name: "same"}
+	second := &struct{ Name string }{Name: "same"}
+	firstScope := module.For(first)
+	secondScope := module.For(second)
+	const calls = 64
+	var workers sync.WaitGroup
+	workers.Add(calls)
+	for i := 0; i < calls; i++ {
+		go func(value int) {
+			defer workers.Done()
+			module.RecordMethodCall(first, "example.com/store", "Read", value)
+		}(i)
+	}
+	workers.Wait()
+
+	if got := len(firstScope.Calls("example.com/store", "Read")); got != calls {
+		t.Fatalf("first receiver call count = %d, want %d", got, calls)
+	}
+	if got := len(secondScope.Calls("example.com/store", "Read")); got != 0 {
+		t.Fatalf("second receiver call count = %d, want 0", got)
+	}
+}
+
+func TestAdapterModuleRejectsZeroSizeReceiver(t *testing.T) {
+	defer func() {
+		if recovered := recover(); recovered == nil {
+			t.Fatal("For accepted a zero-size receiver without distinct pointer identity")
+		}
+	}()
+	NewAdapterModule().For(&struct{}{})
+}

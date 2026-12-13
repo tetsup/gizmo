@@ -3,18 +3,17 @@ package {{.Package}}
 import (
 	"sync/atomic"
 	"testing"
-
-	"github.com/tetsup/gizmo"
-)
+{{if not .Self}}	"github.com/tetsup/gizmo"
+{{end}})
 
 type GizmoAdapterModule struct {
-	*gizmo.AdapterModule
+	*{{if .Self}}AdapterModule{{else}}gizmo.AdapterModule{{end}}
 }
 
-var gizmoActiveAdapter atomic.Pointer[gizmo.AdapterModule]
+var gizmoActiveAdapter atomic.Pointer[{{if .Self}}AdapterModule{{else}}gizmo.AdapterModule{{end}}]
 
 func NewGizmoAdapterModule() *GizmoAdapterModule {
-	return &GizmoAdapterModule{AdapterModule: gizmo.NewAdapterModule()}
+	return &GizmoAdapterModule{AdapterModule: {{if .Self}}NewAdapterModule(){{else}}gizmo.NewAdapterModule(){{end}}}
 }
 
 func (m *GizmoAdapterModule) Activate(t testing.TB) {
