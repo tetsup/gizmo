@@ -29,8 +29,8 @@ func LoadConfig(path string) (Config, error) {
 			return Config{}, fmt.Errorf("config %s contains duplicate package %q", path, target.Package)
 		}
 		seenPackages[target.Package] = true
-		if len(target.Functions) == 0 {
-			return Config{}, fmt.Errorf("config %s target %q has no functions", path, target.Package)
+		if len(target.Functions) == 0 && len(target.Methods) == 0 {
+			return Config{}, fmt.Errorf("config %s target %q has no functions or methods", path, target.Package)
 		}
 		seenFunctions := make(map[string]bool)
 		for _, function := range target.Functions {
@@ -42,11 +42,27 @@ func LoadConfig(path string) (Config, error) {
 			}
 			seenFunctions[function] = true
 		}
+		seenMethods := make(map[string]bool)
+		for _, method := range target.Methods {
+			if method.Receiver == "" || len(method.Names) == 0 {
+				return Config{}, fmt.Errorf("config %s target %q contains a method target without receiver or names", path, target.Package)
+			}
+			for _, name := range method.Names {
+				if name == "" {
+					return Config{}, fmt.Errorf("config %s target %q contains an empty method name", path, target.Package)
+				}
+				key := method.Receiver + "\x00" + name
+				if seenMethods[key] {
+					return Config{}, fmt.Errorf("config %s target %q contains duplicate method %s.%s", path, target.Package, method.Receiver, name)
+				}
+				seenMethods[key] = true
+			}
+		}
 	}
 	return config, nil
 }
 
-// FunctionsFor returns the configured functions for an import path.
+// FunctionsFor returns the configured package-level functions for an import path.
 func (c Config) FunctionsFor(importPath string) []string {
 	for _, target := range c.Targets {
 		if target.Package == importPath {

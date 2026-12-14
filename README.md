@@ -1,9 +1,10 @@
 # Gizmo
 
-Gizmo is a Go test runner that generates typed adapters and routes direct
-package-level function calls through a test-owned Adapter Module instance.
-It lets tests replace package-level functions, including unexported functions,
-without editing production source files or using runtime monkey-patching.
+Gizmo is a Go test runner that generates typed adapters and routes configured
+package-level function and method calls through a test-owned Adapter Module
+instance. It lets tests replace package-level functions and receiver methods,
+including unexported declarations, without editing production source files or
+using runtime monkey-patching.
 
 Gizmo generates the adapter and rewrites call sites before invoking the normal
 Go toolchain. The generated source is supplied through a Go build overlay; the
@@ -29,7 +30,8 @@ Gizmo runtime package, which is added as a module dependency by this command.
 ## Configure mock targets
 
 Create `gizmo.yaml` in the module root (the directory from which you will run
-`go tool gizmo`). List each package-level function that tests may replace:
+`go tool gizmo`). List each package-level function and receiver method that
+tests may replace:
 
 ```yaml
 targets:
@@ -38,6 +40,13 @@ targets:
     functions:
       - loadRecord
       - saveRecord
+    methods:
+      - receiver: "*UserService"
+        names:
+          - GetName
+      - receiver: "UserService"
+        names:
+          - DisplayName
 
   # Functions from an imported dependency called directly by the package
   # being tested.
@@ -46,11 +55,14 @@ targets:
       - Read
 ```
 
-Each `package` value is the Go import path, not a filesystem path. Function
-names are case-sensitive. Only listed package-level functions are generated
-as targets. The configuration is read from `gizmo.yaml` in the current working
-directory, so run Gizmo from the module root or another directory containing
-the intended configuration.
+Each `package` value is the Go import path, not a filesystem path. Names are
+case-sensitive. `functions` lists package-level functions. Each `methods`
+entry identifies the method's declared receiver type and its method names;
+write pointer receivers with `*`, for example `"*UserService"`. Both pointer
+and value receiver methods are supported. Methods are currently configured
+only in the package being processed. The configuration is read from
+`gizmo.yaml` in the current working directory, so run Gizmo from the module
+root or another directory containing the intended configuration.
 
 ## Write a test with a mock
 
@@ -113,6 +125,47 @@ adapter.SetFunc("example.com/myapp/internal/storage", "Read",
 The closure owns its state. If the mock can be called concurrently, protect
 that state with a mutex or another suitable synchronization mechanism.
 
+## Mock one method on one instance
+
+Use `For` to obtain a scope bound to a receiver pointer. The scope exposes the
+same Set/Reset and call-history operations as the Adapter Module, but its
+method state and history are isolated to that receiver:
+
+```go
+func TestOneServiceIsMocked(t *testing.T) {
+    first := &UserService{Name: "Alice"}
+    second := &UserService{Name: "Bob"}
+
+    adapter := NewGizmoAdapterModule()
+    firstMock := adapter.For(first)
+    firstMock.SetFunc("example.com/myapp/internal/service", "GetName",
+        func(original func() string) string {
+            return "Mocked Alice"
+        },
+    )
+    adapter.Activate(t)
+
+    // Calls routed through production code see the receiver-specific behavior.
+    useService(first)  // GetName returns "Mocked Alice".
+    useService(second) // GetName returns "Bob".
+
+    firstMock.AssertCalledCount(t, "example.com/myapp/internal/service", "GetName", 1)
+}
+```
+
+`For` requires a pointer to the receiver instance, including for methods whose
+declared receiver is a value. Zero-size receiver types are rejected because Go
+does not guarantee distinct pointer identities for distinct zero-size values.
+For supported receiver types, equal-valued but distinct instances have
+independent identities. Every generated method wrapper uses the original
+call-site receiver pointer as its identity. For value-receiver methods, the
+rewrite snapshots the receiver value before evaluating arguments, preserving
+Go's method-call evaluation order; the pointer is used only for mock selection
+and call history. A value-receiver call on a non-addressable expression cannot
+be assigned stable instance identity and causes generation to fail. The mock
+receives the bound original method as its first argument, so it can call
+`original()` without receiving the receiver again.
+
 ## Reset mocks and inspect calls
 
 `ResetFunc` restores the original implementation for one target. Call history
@@ -132,6 +185,11 @@ _ = calls // Each record contains the call arguments in Args []any.
 
 adapter.ResetCalls(storagePath, "Read")
 adapter.ResetFunc(storagePath, "Read")
+
+// Receiver-scoped methods expose the same inspection and reset operations.
+firstMock.AssertCalledCount(t, "example.com/myapp/internal/service", "GetName", 1)
+firstMock.ResetCalls("example.com/myapp/internal/service", "GetName")
+firstMock.ResetFunc("example.com/myapp/internal/service", "GetName")
 ```
 
 The assertion methods report failures through `testing.TB`. `AssertCalledCount`
@@ -157,16 +215,17 @@ test failure. Run Gizmo once for each package directory that needs processing;
 
 ## Current scope and limitations
 
-- Only explicitly configured, non-generic package-level functions are
-  supported. Methods, function values, and generic functions are not
-  intercepted.
+- Only explicitly configured, non-generic package-level functions and
+  non-generic methods are supported. Method targets must be declared in the
+  package being processed. Function values, method values, and method
+  expressions are not intercepted.
 - Calls are rewritten in production Go files of the package being processed,
   not in test source files. Local direct calls and direct imported-package
   function calls are supported; imported targets are resolved through Go type
   information.
-- For an imported dependency target, only direct calls from the processed
-  package are intercepted. Calls made inside the dependency's own
-  implementation are not rewritten.
+- For an imported dependency function target, only direct calls from the
+  processed package are intercepted. Imported dependency methods and calls
+  made inside a dependency's own implementation are not rewritten.
 - The package under test must use same-package tests. External `_test` packages
   are not scanned.
 - One package directory is processed per invocation. Run the command

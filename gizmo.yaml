@@ -5,6 +5,17 @@ targets:
       - sum
       - lookup
       - record
+    methods:
+      - receiver: "*UserService"
+        names:
+          - GetName
+          - Rename
+          - Sum
+          - Clear
+      - receiver: "UserService"
+        names:
+          - Label
+          - NameBeforeMutation
   - package: github.com/tetsup/gizmo/internal/testdep
     functions:
       - Charge
